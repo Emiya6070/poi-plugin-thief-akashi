@@ -22,12 +22,15 @@ test('entry provides settings and a window-only click handler', async () => {
   assert.equal(typeof plugin.pluginWillUnload, 'function');
 });
 
-test('poi 11/12 shared config supports loading, popup updates, unloading and reloading', () => {
+for (const shutdown of ['plugin unload', 'host unload']) {
+test(`poi 11/12 lifecycle cleans up on ${shutdown} and supports reloading`, t => {
   const key = 'plugin.poi-plugin-thief-akashi.display';
   const stored = new Map([[key, { fontSize: 36, showAkashi: true, showNosaki: false }]]);
   const config = { get: (key, fallback) => stored.get(key) ?? fallback, set: (key, value) => stored.set(key, value) };
   const data = game();
   const host = new EventTarget();
+  const addListener = t.mock.method(host, 'addEventListener');
+  const removeListener = t.mock.method(host, 'removeEventListener');
   let reads = 0;
   host.getStore = key => { reads++; return key === 'info' ? data.info : data.constants; };
   const windows = [];
@@ -74,10 +77,17 @@ test('poi 11/12 shared config supports loading, popup updates, unloading and rel
     assert.equal(reads, 2);
     assert.equal(windows[0].messages.at(-1).state.error, null);
     assert.notEqual(windows[0].messages.at(-1).state.akashi.startedAt, null);
-    plugin.pluginWillUnload();
+    if (shutdown === 'host unload') host.dispatchEvent(new Event('unload'));
+    else plugin.pluginWillUnload();
     assert.equal(windows[0].closed, true);
+    const unloadListener = addListener.mock.calls.find(call => call.arguments[0] === 'unload').arguments[1];
+    assert.ok(removeListener.mock.calls.some(call => call.arguments[0] === 'unload' && call.arguments[1] === unloadListener));
+    const messagesAfterClose = windows[0].messages.length;
     respond();
     assert.equal(reads, 2);
+    assert.equal(windows[0].messages.length, messagesAfterClose);
+    // A later host unload must also be harmless after explicit plugin unload.
+    host.dispatchEvent(new Event('unload'));
     stored.set(key, { fontSize: 40, showAkashi: false, showNosaki: true });
     plugin.pluginDidLoad();
     plugin.handleClick();
@@ -90,6 +100,7 @@ test('poi 11/12 shared config supports loading, popup updates, unloading and rel
     plugin.pluginWillUnload();
   }
 });
+}
 
 test('runtime observes events without a mounted view and unsubscribes cleanly on unload', t => {
   let now = 1700000000000;
