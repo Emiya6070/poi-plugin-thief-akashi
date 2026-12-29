@@ -34,28 +34,66 @@ test('settings persist font size and independently hide either countdown', () =>
   assert.throws(() => restored.set({ fontSize: 0 }), RangeError);
 });
 
+function fakeWindows(windows) {
+  return class FakeWindow extends EventEmitter {
+    constructor(options) {
+      super();
+      windows.push(this);
+      this.options = options;
+      this.messages = [];
+      this.webContents = new EventEmitter();
+      this.webContents.send = (...args) => this.messages.push(args);
+    }
+    setMenu() {}
+    setSize(width, height) { this.normal = { width, height }; }
+    isDestroyed() { return false; }
+    isMinimized() { return false; }
+    show() {}
+    focus() {}
+    getNormalBounds() { return this.normal; }
+    loadFile() { return Promise.resolve(); }
+    close() { this.emit('closed'); }
+  };
+}
+
+test('popup remembers the last normal size across close and reopen without saving its position', t => {
+  const { settings, config } = configuredSettings();
+  const save = t.mock.method(config, 'set');
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const windows = [];
+  const controller = createPopup({ subscribe() {} }, settings, fakeWindows(windows));
+  try {
+    controller.open();
+    let win = windows[0];
+    win.normal = { width: 460, height: 180 };
+    win.emit('resize');
+    win.normal = { x: 20, y: 50, width: 610, height: 200 };
+    win.emit('resize');
+    assert.equal(save.mock.callCount(), 0);
+    t.mock.timers.tick(250);
+    assert.deepEqual(settings.readPopupSize(), { width: 610, height: 200 });
+    win.emit('resize'); // Maximizing leaves normal bounds unchanged.
+    win.close();
+    assert.equal(save.mock.callCount(), 1);
+    controller.open();
+    win = windows[1];
+    assert.deepEqual(win.normal, { width: 610, height: 200 });
+    win.normal = { width: 311, height: 111 };
+    win.emit('resize');
+    win.close();
+    controller.open();
+    assert.deepEqual(windows[2].normal, { width: 311, height: 111 });
+    assert.deepEqual(settings.read(), DEFAULTS);
+  } finally { controller.close(); }
+});
+
 test('popup has compact defaults, reuses its window, pushes settings, and cleans up subscriptions', () => {
   const { settings } = configuredSettings();
   let subscription = null;
   let unsubscribed = false;
   const runtime = { read: () => state, subscribe: fn => { subscription = fn; return () => { unsubscribed = true; }; } };
   const windows = [];
-  class FakeWindow extends EventEmitter {
-    constructor(options) {
-      super(); this.options = options; this.messages = [];
-      this.webContents = new EventEmitter();
-      this.webContents.send = (...args) => this.messages.push(args);
-      windows.push(this);
-    }
-    setMenu() {}
-    isDestroyed() { return false; }
-    isMinimized() { return false; }
-    show() {}
-    focus() {}
-    loadFile(file) { this.file = file; return Promise.resolve(); }
-    close() { this.emit('closed'); }
-  }
-  const controller = createPopup(runtime, settings, FakeWindow);
+  const controller = createPopup(runtime, settings, fakeWindows(windows));
   try {
     controller.open(); controller.open();
     assert.equal(windows.length, 1);
@@ -73,7 +111,10 @@ test('popup has compact defaults, reuses its window, pushes settings, and cleans
     const count = win.messages.length;
     settings.set({ fontSize: 24 });
     assert.equal(win.messages.length, count);
+    settings.savePopupSize({ width: 100, height: 'bad' });
     controller.open();
     assert.equal(windows.length, 2);
+    assert.equal(windows[1].options.width, 440);
+    assert.equal(windows[1].options.height, 160);
   } finally { controller.close(); }
 });

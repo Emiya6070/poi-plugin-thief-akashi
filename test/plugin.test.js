@@ -35,16 +35,19 @@ test(`poi 11/12 lifecycle cleans up on ${shutdown} and supports reloading`, t =>
   host.getStore = key => { reads++; return key === 'info' ? data.info : data.constants; };
   const windows = [];
   class FakeWindow extends EventEmitter {
-    constructor() {
+    constructor(options) {
       super();
+      this.options = options;
       this.messages = [];
       this.webContents = new EventEmitter();
       this.webContents.send = (_channel, message) => this.messages.push(message);
       windows.push(this);
     }
     setMenu() {}
+    setSize(width, height) { this.size = [width, height]; }
     isDestroyed() { return this.closed === true; }
     isMinimized() { return false; }
+    getNormalBounds() { return { x: 10, y: 20, width: 620, height: 210 }; }
     show() {}
     focus() {}
     loadFile() { return Promise.resolve(); }
@@ -77,6 +80,7 @@ test(`poi 11/12 lifecycle cleans up on ${shutdown} and supports reloading`, t =>
     assert.equal(reads, 2);
     assert.equal(windows[0].messages.at(-1).state.error, null);
     assert.notEqual(windows[0].messages.at(-1).state.akashi.startedAt, null);
+    windows[0].emit('resize');
     if (shutdown === 'host unload') host.dispatchEvent(new Event('unload'));
     else plugin.pluginWillUnload();
     assert.equal(windows[0].closed, true);
@@ -91,6 +95,9 @@ test(`poi 11/12 lifecycle cleans up on ${shutdown} and supports reloading`, t =>
     stored.set(key, { fontSize: 40, showAkashi: false, showNosaki: true });
     plugin.pluginDidLoad();
     plugin.handleClick();
+    assert.equal(windows[1].options.width, 620);
+    assert.equal(windows[1].options.height, 210);
+    assert.deepEqual(windows[1].size, [620, 210]);
     windows[1].webContents.emit('did-finish-load');
     assert.equal(windows[1].messages.at(-1).settings.fontSize, 40);
     assert.equal(windows[1].messages.at(-1).state.akashi.startedAt, null);
